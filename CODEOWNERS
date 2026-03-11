@@ -1,0 +1,43 @@
+# Code Owners for Trading Journal Pro
+# This file defines who owns which parts of the repository
+
+# Global owners - can approve any PR
+* @lokesha-ramappa
+
+# Core maintainers
+/ @lokesha-ramappa
+
+# Broker integrations
+/brokers/ @lokesha-ramappa
+
+# Core utilities
+/utils/ @lokesha-ramappa
+
+# Configuration and security
+/config.py @lokesha-ramappa
+/exceptions.py @lokesha-ramappa
+/requirements*.txt @lokesha-ramappa
+/pyproject.toml @lokesha-ramappa
+
+# Documentation
+*.md @lokesha-ramappa
+/.github/ @lokesha-ramappa
+
+# Tests
+/tests/ @lokesha-ramappa
+
+# Main application
+/app.py @lokesha-ramappa
+
+# Security and credentials
+/credentials.yaml @lokesha-ramappa
+/.gitignore @lokesha-ramappa
+/SECURITY.md @lokesha-ramappa
+
+# Database and persistence
+*.db @lokesha-ramappa
+/utils/trade_store.py @lokesha-ramappa
+
+# CI/CD and workflows
+/.github/workflows/ @lokesha-ramappa
+/.pre-commit-config.yaml @lokesha-ramappa

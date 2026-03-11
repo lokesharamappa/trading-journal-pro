@@ -1,0 +1,85 @@
+[project]
+name = "trading-journal-pro"
+version = "3.0.0"
+description = "API-connected trading & investment journal for Indian markets (NSE, BSE, MCX)"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [{name = "Lokesha Ramappa"}]
+readme = "README.md"
+
+# ── Tool configuration ───────────────────────────────────────────────
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+addopts = "-v --tb=short --strict-markers"
+markers = [
+    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
+    "integration: marks tests requiring external services",
+    "unit: marks pure unit tests",
+]
+
+[tool.coverage.run]
+source = ["utils", "brokers", "config.py", "exceptions.py"]
+omit = [
+    "tests/*",
+    "app.py",
+    "diag_*.py",
+    "generate_token.py",
+    "*/_pnl_fetch_worker.py",
+    "*/_hist_fetch_worker.py",
+]
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 50
+exclude_lines = [
+    "pragma: no cover",
+    "if __name__",
+    "raise ImportError",
+    "except ImportError",
+    "pass",
+]
+
+[tool.coverage.html]
+directory = "htmlcov"
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "F",    # pyflakes
+    "I",    # isort (import sorting)
+    "N",    # pep8-naming
+    "UP",   # pyupgrade
+    "B",    # flake8-bugbear
+    "SIM",  # flake8-simplify
+    "RUF",  # ruff-specific rules
+]
+ignore = [
+    "E501",   # line too long (handled by formatter)
+    "B905",   # zip without strict= (Python 3.10 compat)
+    "SIM108", # ternary operator (readability preference)
+    "RUF012", # mutable class variable annotation
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["N802", "N803", "B011"]  # allow non-PEP8 names in tests
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.mypy]
+python_version = "3.10"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = false  # gradual adoption — set true when ready
+ignore_missing_imports = true
+exclude = ["tests/", "diag_", "generate_token"]

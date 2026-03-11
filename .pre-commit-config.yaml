@@ -1,0 +1,32 @@
+# Pre-commit hooks for Trading Journal Pro
+# Install: pip install pre-commit && pre-commit install
+# Run manually: pre-commit run --all-files
+
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.8.6
+    hooks:
+      - id: ruff
+        args: [--fix, --exit-non-zero-on-fix]
+      - id: ruff-format
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-toml
+      - id: check-added-large-files
+        args: [--maxkb=500]
+      - id: debug-statements
+      - id: check-merge-conflict
+
+  - repo: local
+    hooks:
+      - id: pytest-check
+        name: pytest (fast unit tests)
+        entry: python -m pytest tests/ -m "not slow and not integration" --tb=short -q
+        language: system
+        pass_filenames: false
+        always_run: true

@@ -1,0 +1,538 @@
+# Trading Journal Pro - ArgoCD GitOps Configuration
+# Automated deployment and synchronization
+
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: trading-journal-prod
+  namespace: argocd
+  labels:
+    app: trading-journal
+    environment: production
+    component: gitops
+  annotations:
+    argocd.argoproj.io/sync-options: CreateNamespace=true
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  project: trading-journal
+  
+  source:
+    repoURL: https://github.com/trading-journal/trading-journal-pro.git
+    targetRevision: main
+    path: microservices/helm/trading-journal
+    helm:
+      valueFiles:
+        - values.prod.yaml
+      parameters:
+        - name: global.environment
+          value: production
+        - name: global.imageRegistry
+          value: trading-journal-pro
+        - name: ingress.hosts[0].host
+          value: api.trading-journal.dev
+      releaseName: trading-journal-prod
+      version: v3
+  
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: trading-journal-prod
+  
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+      allowEmpty: false
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - PruneLast=true
+      - RespectIgnoreDifferences=true
+      - ApplyOutOfSyncOnly=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
+  
+  revisionHistoryLimit: 10
+  
+  info:
+    - name: Environment
+      value: Production
+    - name: Owner
+      value: Trading Journal Team
+    - name: Contact
+      value: team@trading-journal.dev
+
+---
+
+# Monitoring Application
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: trading-journal-monitoring
+  namespace: argocd
+  labels:
+    app: trading-journal
+    environment: production
+    component: monitoring
+  annotations:
+    argocd.argoproj.io/sync-options: CreateNamespace=true
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: trading-journal
+  
+  source:
+    repoURL: https://github.com/trading-journal/trading-journal-pro.git
+    targetRevision: main
+    path: microservices/infrastructure/monitoring
+    kustomize:
+      version: v4
+      namespace: monitoring
+  
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+      allowEmpty: false
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - PruneLast=true
+      - RespectIgnoreDifferences=true
+    retry:
+      limit: 3
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m
+
+---
+
+# Database Application
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: trading-journal-database
+  namespace: argocd
+  labels:
+    app: trading-journal
+    environment: production
+    component: database
+  annotations:
+    argocd.argoproj.io/sync-options: CreateNamespace=true
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  project: trading-journal
+  
+  source:
+    repoURL: https://github.com/trading-journal/trading-journal-pro.git
+    targetRevision: main
+    path: microservices/infrastructure/database
+    kustomize:
+      version: v4
+      namespace: trading-journal-prod
+  
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: trading-journal-prod
+  
+  syncPolicy:
+    automated:
+      prune: false  # Don't prune database resources
+      selfHeal: true
+      allowEmpty: false
+    syncOptions:
+      - CreateNamespace=true
+      - RespectIgnoreDifferences=true
+      - ServerSideApply=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 10m
+
+---
+
+# API Gateway Application
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: trading-journal-api-gateway
+  namespace: argocd
+  labels:
+    app: trading-journal
+    environment: production
+    component: api-gateway
+  annotations:
+    argocd.argoproj.io/sync-options: CreateNamespace=true
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  project: trading-journal
+  
+  source:
+    repoURL: https://github.com/trading-journal/trading-journal-pro.git
+    targetRevision: main
+    path: microservices/services/api-gateway
+    kustomize:
+      version: v4
+      namespace: trading-journal-prod
+  
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: trading-journal-prod
+  
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+      allowEmpty: false
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - PruneLast=true
+      - RespectIgnoreDifferences=true
+    retry:
+      limit: 3
+      backoff:
+        duration: 15s
+        factor: 2
+        maxDuration: 5m
+
+---
+
+# ArgoCD Project Definition
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: trading-journal
+  namespace: argocd
+  labels:
+    app: trading-journal
+    component: gitops
+spec:
+  description: Trading Journal Pro Applications
+  sourceRepos:
+    - https://github.com/trading-journal/trading-journal-pro.git
+    - https://charts.bitnami.com/bitnami
+    - https://kubernetes.github.io/ingress-nginx
+  
+  destinations:
+    - namespace: trading-journal-prod
+      server: https://kubernetes.default.svc
+    - namespace: monitoring
+      server: https://kubernetes.default.svc
+    - namespace: argocd
+      server: https://kubernetes.default.svc
+  
+  clusterResourceWhitelist:
+    - group: '*'
+      kind: '*'
+  
+  namespaceResourceWhitelist:
+    - group: '*'
+      kind: '*'
+  
+  orphanedResources:
+    warn: false
+  
+  roles:
+    - name: admin
+      description: Admin access to Trading Journal applications
+      policies:
+        - p, proj:trading-journal:admin, applications, *, trading-journal/*, allow
+        - p, proj:trading-journal:admin, applications, sync, trading-journal/*, allow
+        - p, proj:trading-journal:admin, applications, override, trading-journal/*, allow
+        - p, proj:trading-journal:admin, applications, action/*, trading-journal/*, allow
+      groups:
+        - trading-journal:admins
+        - argocd-admins
+    
+    - name: developer
+      description: Developer access to Trading Journal applications
+      policies:
+        - p, proj:trading-journal:developer, applications, get, trading-journal/*, allow
+        - p, proj:trading-journal:developer, applications, sync, trading-journal/*, allow
+        - p, proj:trading-journal:developer, applications, override, trading-journal/*, deny
+      groups:
+        - trading-journal:developers
+    
+    - name: viewer
+      description: Read-only access to Trading Journal applications
+      policies:
+        - p, proj:trading-journal:viewer, applications, get, trading-journal/*, allow
+      groups:
+        - trading-journal:viewers
+        - argocd-viewers
+  
+  syncWindows:
+    - kind: allow
+      schedule: '* 5-23 * * 1-5'  # Weekdays 5 AM to 11 PM
+      applications:
+        - trading-journal-prod
+        - trading-journal-monitoring
+      clusters:
+        - https://kubernetes.default.svc
+      namespaces:
+        - trading-journal-prod
+        - monitoring
+      manualSync: true
+    
+    - kind: deny
+      schedule: '* 0-4 * * *'  # Midnight to 4 AM daily
+      applications:
+        - trading-journal-prod
+      clusters:
+        - https://kubernetes.default.svc
+      namespaces:
+        - trading-journal-prod
+
+---
+
+# ApplicationSet for Multi-Environment Deployments
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: trading-journal-envs
+  namespace: argocd
+  labels:
+    app: trading-journal
+    component: gitops
+spec:
+  generators:
+    - git:
+        repoURL: https://github.com/trading-journal/trading-journal-pro.git
+        revision: HEAD
+        directories:
+          - path: microservices/environments/*
+  
+  template:
+    metadata:
+      name: 'trading-journal-{{path.basename}}'
+      namespace: argocd
+      labels:
+        app: trading-journal
+        environment: '{{path.basename}}'
+        component: gitops
+    spec:
+      project: trading-journal
+      
+      source:
+        repoURL: https://github.com/trading-journal/trading-journal-pro.git
+        targetRevision: HEAD
+        path: 'microservices/helm/trading-journal'
+        helm:
+          valueFiles:
+            - 'values-{{path.basename}}.yaml'
+          releaseName: 'trading-journal-{{path.basename}}'
+      
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: 'trading-journal-{{path.basename}}'
+      
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+          allowEmpty: false
+        syncOptions:
+          - CreateNamespace=true
+          - PrunePropagationPolicy=foreground
+          - PruneLast=true
+          - RespectIgnoreDifferences=true
+        retry:
+          limit: 3
+          backoff:
+            duration: 10s
+            factor: 2
+            maxDuration: 5m
+
+---
+
+# Progressive Delivery with Argo Rollouts
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: trading-journal-frontend
+  namespace: trading-journal-prod
+  labels:
+    app: trading-journal
+    component: frontend
+spec:
+  replicas: 5
+  
+  strategy:
+    canary:
+      steps:
+        - setWeight: 20
+        - pause: {duration: 10m}
+        - setWeight: 40
+        - pause: {duration: 10m}
+        - setWeight: 60
+        - pause: {duration: 10m}
+        - setWeight: 80
+        - pause: {duration: 10m}
+      
+      canaryService: trading-journal-frontend-canary
+      stableService: trading-journal-frontend-stable
+      
+      trafficRouting:
+        istio:
+          virtualService:
+            name: trading-journal-frontend-vsvc
+            routes:
+              - primary
+          destinationRule:
+            name: trading-journal-frontend-dr
+            canarySubsetName: canary
+            stableSubsetName: stable
+      
+      analysis:
+        templates:
+          - templateName: success-rate
+        args:
+          - name: service-name
+            value: trading-journal-frontend-canary
+        startingStep: 2
+        interval: 5m
+  
+  selector:
+    matchLabels:
+      app: trading-journal-frontend
+  
+  template:
+    metadata:
+      labels:
+        app: trading-journal-frontend
+        version: v1.0.0
+    spec:
+      containers:
+      - name: frontend
+        image: trading-journal-pro/frontend:v1.0.0
+        ports:
+        - containerPort: 3000
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "100m"
+          limits:
+            memory: "256Mi"
+            cpu: "200m"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 3000
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 3000
+          initialDelaySeconds: 5
+          periodSeconds: 5
+
+---
+
+# Analysis Template for Progressive Delivery
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: success-rate
+  namespace: trading-journal-prod
+  labels:
+    app: trading-journal
+    component: analysis
+spec:
+  args:
+    - name: service-name
+      value: ""
+  
+  metrics:
+    - name: success-rate
+      interval: 5m
+      count: 10
+      successCondition: result[0] >= 0.95
+      
+      provider:
+        prometheus:
+          address: http://prometheus.monitoring.svc.cluster.local:9090
+          query: |
+            sum(rate(http_requests_total{service="{{args.service-name}}",status!~"5.."}[2m])) /
+            sum(rate(http_requests_total{service="{{args.service-name}}"}[2m]))
+    
+    - name: latency
+      interval: 5m
+      count: 10
+      successCondition: result[0] <= 0.5
+      
+      provider:
+        prometheus:
+          address: http://prometheus.monitoring.svc.cluster.local:9090
+          query: |
+            histogram_quantile(0.95,
+              sum(rate(http_request_duration_seconds_bucket{service="{{args.service-name}}"}[2m])) by (le)
+            )
+    
+    - name: error-rate
+      interval: 5m
+      count: 10
+      failureCondition: result[0] >= 0.05
+      
+      provider:
+        prometheus:
+          address: http://prometheus.monitoring.svc.cluster.local:9090
+          query: |
+            sum(rate(http_requests_total{service="{{args.service-name}}",status=~"5.."}[2m])) /
+            sum(rate(http_requests_total{service="{{args.service-name}}"}[2m]))
+
+---
+
+# Secrets Management with Sealed Secrets
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: trading-journal-secrets
+  namespace: trading-journal-prod
+  labels:
+    app: trading-journal
+    component: secrets
+spec:
+  encryptedData:
+    database-password: AgBy3i4OJSWK+PiTySYZZA9rO43cGDEQAx...
+    redis-password: AgAKAoiQm7QDhii4CqCP6xvI4AxZcDtGV...
+    jwt-secret: AgAjkdlsQm8QDhii4CqCP6xvI4AxZcDtGV...
+    api-key: AgBy3i4OJSWK+PiTySYZZA9rO43cGDEQAx...
+
+---
+
+# Config Management with ConfigMaps
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: trading-journal-config
+  namespace: trading-journal-prod
+  labels:
+    app: trading-journal
+    component: config
+data:
+  environment: "production"
+  log-level: "INFO"
+  debug: "false"
+  database-connection-pool-size: "20"
+  redis-connection-pool-size: "10"
+  api-timeout: "30"
+  max-request-size: "10485760"  # 10MB
+  cors-origins: "https://app.trading-journal.dev,https://trading-journal.dev"
+  rate-limit: "100"
+  session-timeout: "3600"
+  backup-schedule: "0 2 * * *"
+  backup-retention: "30d"
+  monitoring-enabled: "true"
+  tracing-enabled: "true"
+  metrics-enabled: "true"

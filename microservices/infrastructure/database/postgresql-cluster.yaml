@@ -1,0 +1,527 @@
+# Trading Journal Pro - Enterprise PostgreSQL Cluster
+# High-availability, scalable, and secure database architecture
+
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: trading-journal-db
+  namespace: trading-journal-prod
+  labels:
+    app: postgresql
+    component: database
+    part-of: trading-journal
+spec:
+  # Cluster Configuration
+  instances: 3
+  primaryUpdateStrategy: unsupervised
+  
+  # PostgreSQL Configuration
+  postgresql:
+    parameters:
+      # Performance Tuning
+      max_connections: "200"
+      shared_buffers: "2GB"
+      effective_cache_size: "6GB"
+      work_mem: "64MB"
+      maintenance_work_mem: "256MB"
+      checkpoint_completion_target: "0.9"
+      wal_buffers: "64MB"
+      default_statistics_target: "100"
+      random_page_cost: "1.1"
+      effective_io_concurrency: "200"
+      
+      # WAL Configuration
+      wal_level: "replica"
+      max_wal_senders: "10"
+      max_replication_slots: "10"
+      wal_keep_size: "1GB"
+      archive_mode: "on"
+      archive_command: "/usr/local/bin/wal-g wal-push %p"
+      
+      # Logging
+      log_destination: "stderr"
+      logging_collector: "on"
+      log_directory: "log"
+      log_filename: "postgresql-%Y-%m-%d_%H%M%S.log"
+      log_statement: "all"
+      log_min_duration_statement: "1000"
+      log_checkpoints: "on"
+      log_connections: "on"
+      log_disconnections: "on"
+      log_lock_waits: "on"
+      
+      # Autovacuum
+      autovacuum: "on"
+      autovacuum_max_workers: "4"
+      autovacuum_naptime: "30s"
+      
+      # Security
+      ssl: "on"
+      password_encryption: "scram-sha-256"
+    
+    # Extensions
+    extensions:
+      - name: pg_stat_statements
+      - name: pg_stat_kcache
+      - name: pg_buffercache
+      - name: pg_trgm
+      - name: btree_gin
+      - name: btree_gist
+      - name: pgcrypto
+      - name: uuid-ossp
+      - name: timescaledb
+        enabled: false  # Enable if time-series needed
+  
+  # Bootstrap Configuration
+  bootstrap:
+    initdb:
+      database: trading_journal
+      owner: trading_journal_user
+      secret:
+        name: postgres-credentials
+        key: username
+      encoding: "UTF8"
+      localeCType: "en_US.UTF-8"
+      localeCollate: "en_US.UTF-8"
+    
+    # Post-bootstrap SQL
+    postInitSQL:
+      - CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+      - CREATE EXTENSION IF NOT EXISTS pg_stat_kcache;
+      - CREATE EXTENSION IF NOT EXISTS pg_buffercache;
+      - CREATE EXTENSION IF NOT EXISTS pgcrypto;
+      - CREATE EXTENSION IF NOT EXISTS uuid-ossp;
+      
+      # Create application databases
+      - CREATE DATABASE trading_journal_users WITH OWNER trading_journal_user;
+      - CREATE DATABASE trading_journal_trades WITH OWNER trading_journal_user;
+      - CREATE DATABASE trading_journal_portfolio WITH OWNER trading_journal_user;
+      - CREATE DATABASE trading_journal_analytics WITH OWNER trading_journal_user;
+      - CREATE DATABASE trading_journal_risk WITH OWNER trading_journal_user;
+      
+      # Grant permissions
+      - GRANT ALL PRIVILEGES ON DATABASE trading_journal_users TO trading_journal_user;
+      - GRANT ALL PRIVILEGES ON DATABASE trading_journal_trades TO trading_journal_user;
+      - GRANT ALL PRIVILEGES ON DATABASE trading_journal_portfolio TO trading_journal_user;
+      - GRANT ALL PRIVILEGES ON DATABASE trading_journal_analytics TO trading_journal_user;
+      - GRANT ALL PRIVILEGES ON DATABASE trading_journal_risk TO trading_journal_user;
+      
+      # Create monitoring user
+      - CREATE USER monitoring_user WITH PASSWORD 'monitor_password_change_me';
+      - GRANT pg_read_all_stats TO monitoring_user;
+      - GRANT pg_read_all_settings TO monitoring_user;
+      
+      # Create backup user
+      - CREATE USER backup_user WITH PASSWORD 'backup_password_change_me';
+      - GRANT CONNECT ON DATABASE trading_journal TO backup_user;
+      - GRANT CONNECT ON DATABASE trading_journal_users TO backup_user;
+      - GRANT CONNECT ON DATABASE trading_journal_trades TO backup_user;
+      - GRANT CONNECT ON DATABASE trading_journal_portfolio TO backup_user;
+      - GRANT CONNECT ON DATABASE trading_journal_analytics TO backup_user;
+      - GRANT CONNECT ON DATABASE trading_journal_risk TO backup_user;
+  
+  # Storage Configuration
+  storage:
+    size: 100Gi
+    storageClass: fast-ssd
+    resizePolicy: online
+    pvcTemplate:
+      accessModes:
+        - ReadWriteOnce
+      resources:
+        requests:
+          storage: 100Gi
+      selector: {}
+  
+  # WAL Storage (separate for performance)
+  walStorage:
+    size: 20Gi
+    storageClass: fast-ssd
+  
+  # Monitoring Configuration
+  monitoring:
+    enabled: true
+    
+    # Custom Queries
+    customQueriesConfigMap:
+      - name: postgres-custom-queries
+        key: queries.yaml
+    
+    # Prometheus Rules
+    prometheusRule:
+      enabled: true
+      rules:
+        - alert: PostgreSQLDown
+          expr: pg_up == 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "PostgreSQL is down"
+            description: "PostgreSQL instance {{ $labels.instance }} is down."
+        
+        - alert: PostgreSQLTooManyConnections
+          expr: pg_stat_activity_count > 150
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Too many PostgreSQL connections"
+            description: "PostgreSQL has {{ $value }} active connections."
+        
+        - alert: PostgreSQLHighCPUUsage
+          expr: rate(pg_stat_cpu_cpu_percent[5m]) > 80
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "PostgreSQL high CPU usage"
+            description: "PostgreSQL CPU usage is {{ $value }}%."
+        
+        - alert: PostgreSQLHighMemoryUsage
+          expr: pg_stat_memory_usage_bytes / pg_stat_memory_total_bytes > 0.9
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "PostgreSQL high memory usage"
+            description: "PostgreSQL memory usage is {{ $value | humanizePercentage }}."
+        
+        - alert: PostgreSQLSlowQueries
+          expr: rate(pg_stat_statements_mean_time_seconds[5m]) > 1
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "PostgreSQL slow queries"
+            description: "PostgreSQL average query time is {{ $value }}s."
+  
+  # Backup Configuration
+  backup:
+    retentionPolicy: "30d"
+    barmanObjectStore:
+      destinationPath: "s3://trading-journal-backups/postgresql"
+      s3Credentials:
+        accessKeyId:
+          name: backup-credentials
+          key: ACCESS_KEY_ID
+        secretAccessKey:
+          name: backup-credentials
+          key: SECRET_ACCESS_KEY
+      wal:
+        compression: gzip
+        encryption: AES256
+      data:
+        compression: gzip
+        encryption: AES256
+        jobs: 4
+        immediateCheckpoint: false
+    
+    # Scheduled backups
+    scheduledBackups:
+      - name: daily-backup
+        schedule: "0 2 * * *"  # Daily at 2 AM
+        backupOwnerReference:
+          kind: ServiceAccount
+          name: postgres-backup
+          namespace: trading-journal-prod
+        method: barmanObjectStore
+        retentionPolicy: "30d"
+      
+      - name: weekly-full-backup
+        schedule: "0 3 * * 0"  # Weekly on Sunday at 3 AM
+        backupOwnerReference:
+          kind: ServiceAccount
+          name: postgres-backup
+          namespace: trading-journal-prod
+        method: barmanObjectStore
+        retentionPolicy: "90d"
+  
+  # Connection Pooling
+  externalClusters:
+    - name: pooler-read
+      connectionParameters:
+        host: trading-journal-db-rw
+        user: pooler_user
+        dbname: trading_journal
+      password:
+        name: pooler-credentials
+        key: password
+      sslMode: require
+    
+    - name: pooler-write
+      connectionParameters:
+        host: trading-journal-db-rw
+        user: pooler_user
+        dbname: trading_journal
+      password:
+        name: pooler-credentials
+        key: password
+      sslMode: require
+  
+  # Pooler Configuration (PgBouncer)
+  poolers:
+    - name: read-pooler
+      type: rw
+      instances: 3
+      template:
+        podTemplateSpec:
+          spec:
+            containers:
+            - name: pgbouncer
+              resources:
+                requests:
+                  memory: "256Mi"
+                  cpu: "250m"
+                limits:
+                  memory: "512Mi"
+                  cpu: "500m"
+              env:
+              - name: POOLER_DEFAULT_POOL_SIZE
+                value: "50"
+              - name: POOLER_MAX_CLIENT_CONN
+                value: "200"
+              - name: POOLER_MIN_POOL_SIZE
+                value: "10"
+    
+    - name: write-pooler
+      type: rw
+      instances: 2
+      template:
+        podTemplateSpec:
+          spec:
+            containers:
+            - name: pgbouncer
+              resources:
+                requests:
+                  memory: "256Mi"
+                  cpu: "250m"
+                limits:
+                  memory: "512Mi"
+                  cpu: "500m"
+              env:
+              - name: POOLER_DEFAULT_POOL_SIZE
+                value: "25"
+              - name: POOLER_MAX_CLIENT_CONN
+                value: "100"
+              - name: POOLER_MIN_POOL_SIZE
+                value: "5"
+  
+  # Maintenance Windows
+  maintenanceWindow:
+    - start: "02:00"
+      end: "04:00"
+      daysOfWeek: [ "sunday" ]
+  
+  # Node Affinity
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+        - matchExpressions:
+          - key: node-type
+            operator: In
+            values:
+            - database
+      preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions:
+          - key: storage-type
+            operator: In
+            values:
+            - ssd
+  
+  # Pod Anti-Affinity
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+    - weight: 100
+      podAffinityTerm:
+        labelSelector:
+          matchLabels:
+            app: postgresql
+        topologyKey: kubernetes.io/hostname
+  
+  # Resource Management
+  resources:
+    requests:
+      memory: "4Gi"
+      cpu: "2000m"
+    limits:
+      memory: "8Gi"
+      cpu: "4000m"
+  
+  # Security Context
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 999
+    runAsGroup: 999
+    fsGroup: 999
+  
+  containerSecurityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop:
+      - ALL
+  
+  # Service Account
+  serviceAccountTemplate:
+    metadata:
+      annotations:
+        iam.amazonaws.com/role: "trading-journal-postgresql-role"
+  
+  # Certificates
+  certificates:
+    serverCASecret: postgres-server-ca
+    serverTLSSecret: postgres-server-tls
+    clientCASecret: postgres-client-ca
+    replicationTLSSecret: postgres-replication-tls
+  
+  # Logging
+  logLevel: info
+  
+  # Stop Wals
+  stopWalsOnDemotion: true
+  
+  # Switchover
+  enablePDB: true
+  maxSyncReplicas: 2
+  minSyncReplicas: 1
+  primaryUpdateStrategy: unsupervised
+
+---
+# Read-Only Replica Configuration
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: trading-journal-db-replica
+  namespace: trading-journal-prod
+  labels:
+    app: postgresql-replica
+    component: database
+    part-of: trading-journal
+spec:
+  # Replica Configuration
+  instances: 2
+  superuserSecret:
+    name: postgres-credentials
+  
+  # External Cluster Reference
+  externalClusters:
+    - name: primary-cluster
+      connectionParameters:
+        host: trading-journal-db-rw
+        user: streaming_replica
+        dbname: trading_journal
+      password:
+        name: postgres-credentials
+        key: password
+      sslMode: require
+  
+  # Streaming Replication
+  bootstrap:
+    pg_basebackup:
+      source: primary-cluster
+  
+  # Configuration (inherited from primary)
+  postgresql:
+    parameters:
+      hot_standby: "on"
+      max_standby_streaming_delay: "30s"
+      max_standby_archive_delay: "30s"
+  
+  # Storage
+  storage:
+    size: 100Gi
+    storageClass: fast-ssd
+  
+  # Resources
+  resources:
+    requests:
+      memory: "2Gi"
+      cpu: "1000m"
+    limits:
+      memory: "4Gi"
+      cpu: "2000m"
+  
+  # Monitoring
+  monitoring:
+    enabled: true
+
+---
+# Service Account for Backup
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: postgres-backup
+  namespace: trading-journal-prod
+  annotations:
+    iam.amazonaws.com/role: "trading-journal-backup-role"
+
+---
+# Role for Backup Service Account
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: postgres-backup
+  namespace: trading-journal-prod
+rules:
+- apiGroups: [""]
+  resources: ["secrets"]
+  verbs: ["get", "list"]
+- apiGroups: ["postgresql.cnpg.io"]
+  resources: ["clusters"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["postgresql.cnpg.io"]
+  resources: ["backups"]
+  verbs: ["create", "get", "list", "watch"]
+
+---
+# Role Binding
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: postgres-backup
+  namespace: trading-journal-prod
+subjects:
+- kind: ServiceAccount
+  name: postgres-backup
+  namespace: trading-journal-prod
+roleRef:
+  kind: Role
+  name: postgres-backup
+  apiGroup: rbac.authorization.k8s.io
+
+---
+# Secrets
+apiVersion: v1
+kind: Secret
+metadata:
+  name: postgres-credentials
+  namespace: trading-journal-prod
+type: Opaque
+data:
+  username: dHJhZGluZ19qb3VybmFsX3VzZXI=  # trading_journal_user (base64)
+  password: Y29tcGxleF9wYXNzd29yZF9jaGFuZ2VfbWU=  # complex_password_change_me (base64)
+  
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: pooler-credentials
+  namespace: trading-journal-prod
+type: Opaque
+data:
+  password: cG9vbGVyX3Bhc3N3b3JkX2NoYW5nZV9tZQ==  # pooler_password_change_me (base64)
+
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: backup-credentials
+  namespace: trading-journal-prod
+type: Opaque
+data:
+  ACCESS_KEY_ID: WU9VUl9BQ0NFU1NfS0VZ  # YOUR_ACCESS_KEY (base64)
+  SECRET_ACCESS_KEY: WU9VUl9TRUNSRVRfS0VZ  # YOUR_SECRET_KEY (base64)

@@ -1,0 +1,14 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 📖 Documentation
+    url: https://github.com/yourusername/trading-journal-pro/blob/main/README.md
+    about: Check the README for setup and usage instructions
+  - name: 💬 Discussions
+    url: https://github.com/yourusername/trading-journal-pro/discussions
+    about: Ask questions and discuss ideas with the community
+  - name: 🐛 Bug Reports
+    url: https://github.com/yourusername/trading-journal-pro/issues/new?assignees=&labels=bug&template=bug_report.md
+    about: Report a bug or unexpected behavior
+  - name: ✨ Feature Requests
+    url: https://github.com/yourusername/trading-journal-pro/issues/new?assignees=&labels=enhancement&template=feature_request.md
+    about: Suggest new features or improvements
